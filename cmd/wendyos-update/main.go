@@ -435,6 +435,9 @@ func cmdStatus(asJSON, verbose bool) error {
 			fmt.Fprintf(w, "        %-12s %s\n", "rootfs:", line)
 		}
 		fmt.Fprintf(w, "        %-12s %s\n", "distro:", orUnknown(s.Distro))
+		if s.BuildID != "" {
+			fmt.Fprintf(w, "        %-12s %s\n", "build:", s.BuildID)
+		}
 		fmt.Fprintf(w, "        %-12s %s\n", "kernel:", orUnknown(s.Kernel))
 		if s.Retries != "" {
 			fmt.Fprintf(w, "        %-12s %s\n", "retries:", s.Retries)

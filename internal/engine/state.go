@@ -42,6 +42,7 @@ type InstalledHistory struct {
 type InstalledEntry struct {
 	ArtifactName    string    `json:"artifact_name"`
 	ArtifactVersion string    `json:"artifact_version"`
+	BuildID         string    `json:"build_id,omitempty"`
 	Committed       time.Time `json:"committed"`
 	Slot            int       `json:"slot"`
 }

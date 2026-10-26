@@ -170,6 +170,9 @@ func testEngine(t *testing.T, f *fakeConn) *Engine {
 	devicePath := filepath.Join(dir, "device-type")
 	os.WriteFile(devicePath, []byte("BOARD=jetson-agx-thor\nMACHINE=jetson-agx-thor-devkit-nvme-wendyos\n"), 0o644)
 
+	osReleasePath := filepath.Join(dir, "os-release")
+	os.WriteFile(osReleasePath, []byte("VERSION_ID=1.2.3\nBUILD_ID=\"nightly-20261022T070005\"\n"), 0o644)
+
 	f.dev = filepath.Join(dir, "fake-partition")
 	os.WriteFile(f.dev, nil, 0o644)
 
@@ -177,6 +180,7 @@ func testEngine(t *testing.T, f *fakeConn) *Engine {
 		Conn:           f,
 		StateDir:       filepath.Join(dir, "state"),
 		DeviceTypePath: devicePath,
+		OSReleasePath:  osReleasePath,
 		ToolVersion:    "0.1.0-dev",
 	}
 }
@@ -359,6 +363,16 @@ func TestStatus(t *testing.T) {
 	}
 	if info.Connector != "fake" || info.CurrentSlot != "B" || info.Pending != nil {
 		t.Fatalf("status: %+v", info)
+	}
+	// The booted slot reads the running os-release; the fake inactive one has none.
+	for _, s := range info.Slots {
+		want := ""
+		if s.Booted {
+			want = "nightly-20261022T070005"
+		}
+		if s.BuildID != want {
+			t.Errorf("slot %s build_id = %q, want %q", s.Slot, s.BuildID, want)
+		}
 	}
 }
 

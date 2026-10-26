@@ -41,5 +41,8 @@ Ordering rules (power-cut safety):
 ## installed.json
 
 ```json
-{"history": [{"artifact_name": "...", "artifact_version": "...", "committed": "<ts>", "slot": 1}]}
+{"history": [{"artifact_name": "...", "artifact_version": "...", "build_id": "...", "committed": "<ts>", "slot": 1}]}
 ```
+
+`build_id` is the committed slot's os-release `BUILD_ID` (omitted when the
+image has none). `artifact_version` is shared by every build of one version.

@@ -112,8 +112,10 @@ func (e *Engine) Commit() error {
 	if err := e.appendInstalled(InstalledEntry{
 		ArtifactName:    st.ArtifactName,
 		ArtifactVersion: st.ArtifactVersion,
-		Committed:       time.Now().UTC(),
-		Slot:            st.TargetSlot,
+		// Commit runs on the target slot, so this is the build just installed.
+		BuildID:   readOSRelease(e.osReleasePath()).buildID,
+		Committed: time.Now().UTC(),
+		Slot:      st.TargetSlot,
 	}); err != nil {
 		slog.Warn("could not record install history", "err", err)
 	}

@@ -33,8 +33,9 @@ later the wendy-agent wrapper). Changes after v1 are additive only.
   `{"phase":"download|write|verify|flip|commit","percent":0-100,"msg":"..."}`
   `status --json` prints a single JSON object:
   `{connector, current_slot, slots[], system[], pending, diagnostics}`, where
-  each `slots[]` entry is `{slot, booted, partition, distro, kernel,
-  rootfs_health, retries, note}` (empty fields omitted) and `system[]` is an
+  each `slots[]` entry is `{slot, booted, partition, distro, build_id, kernel,
+  rootfs_health, retries, note}` (empty fields omitted; `build_id` is the
+  slot's os-release `BUILD_ID`) and `system[]` is an
   ordered `{key, value}` list. `slots[]`/`system[]` are additive since v1; the
   `diagnostics` map is still always present (back-compat), and `--verbose` only
   enriches it with the raw EFI/slot snapshot. The human (non-JSON) view shows
