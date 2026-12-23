@@ -6,9 +6,13 @@ package engine
 
 import (
 	"bufio"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -95,10 +99,17 @@ func kernelFromModules(dir string) string {
 	return best
 }
 
+// targetPrefix names the mount points CheckTarget creates.
+const targetPrefix = "wendyos-target-"
+
+// slotMountPrefixes names every read-only slot mount this tool creates; the last
+// one belongs to the tegrauefi connector.
+var slotMountPrefixes = []string{targetPrefix, "wendyos-slot-", "wendyos-update-slot-"}
+
 // CheckTarget exposes the verified inactive filesystem to the parent agent
 // only for the duration of its readiness check.
 func CheckTarget(dev string, check func(string) error) error {
-	dir, err := os.MkdirTemp("", "wendyos-target-")
+	dir, err := os.MkdirTemp("", targetPrefix)
 	if err != nil {
 		return err
 	}
@@ -108,4 +119,54 @@ func CheckTarget(dev string, check func(string) error) error {
 	}
 	defer unix.Unmount(dir, unix.MNT_DETACH)
 	return check(dir)
+}
+
+// staleMountWait bounds how long a concurrent `status` may hold its own mount.
+const staleMountWait = 2 * time.Second
+
+// releaseStaleSlotMounts unmounts what a killed run left behind. One that cannot
+// be unmounted, such as with a file still open, is an error: the slot must not be
+// overwritten. It does not detect another install waiting for approval.
+func releaseStaleSlotMounts() error {
+	for deadline := time.Now().Add(staleMountWait); ; time.Sleep(50 * time.Millisecond) {
+		// List again after a failure: the owner may have unmounted it meanwhile.
+		err := unmountSlots()
+		if err == nil || time.Now().After(deadline) {
+			return err
+		}
+	}
+}
+
+func unmountSlots() error {
+	f, err := os.Open("/proc/self/mountinfo")
+	if err != nil {
+		return fmt.Errorf("list mounts: %w", err)
+	}
+	defer f.Close()
+	dirs, err := slotMounts(f)
+	if err != nil {
+		return fmt.Errorf("list mounts: %w", err)
+	}
+	for _, dir := range dirs {
+		if err := unix.Unmount(dir, 0); err != nil {
+			return fmt.Errorf("release leftover slot mount %s: %w", dir, err)
+		}
+		_ = os.Remove(dir)
+	}
+	return nil
+}
+
+// slotMounts returns this tool's slot mount points listed in mountinfo.
+func slotMounts(r io.Reader) ([]string, error) {
+	var dirs []string
+	sc := bufio.NewScanner(r)
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		if len(f) > 4 && slices.ContainsFunc(slotMountPrefixes, func(prefix string) bool {
+			return strings.HasPrefix(filepath.Base(f[4]), prefix)
+		}) {
+			dirs = append(dirs, f[4])
+		}
+	}
+	return dirs, sc.Err()
 }

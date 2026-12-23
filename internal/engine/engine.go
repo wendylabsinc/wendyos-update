@@ -139,6 +139,11 @@ func (e *Engine) Install(src io.Reader) (*InstallResult, error) {
 		"current", cur.String(), "target", target.String(), "dev", dev,
 		"size", m.Payload.Size)
 
+	// A slot still mounted from a killed run would serve stale contents.
+	if err := releaseStaleSlotMounts(); err != nil {
+		return nil, err
+	}
+
 	// Stream the payload onto the inactive slot.
 	p, err := r.Payload()
 	if err != nil {

@@ -288,19 +288,26 @@ func emitProgress(phase string, percent int) {
 	}
 }
 
+// beforeActivate returns the last check before an install touches the boot
+// selection. Both forms refuse once ctx is cancelled.
+func beforeActivate(ctx context.Context, gated bool) func(string) error {
+	if !gated {
+		return func(string) error { return ctx.Err() }
+	}
+	return func(dev string) error {
+		return engine.CheckTarget(dev, func(root string) error {
+			return requestApproval(ctx, root, os.Stdin, os.Stdout)
+		})
+	}
+}
+
 func cmdInstall(ctx context.Context, src string, gated bool) error {
 	eng, err := newEngine()
 	if err != nil {
 		return err
 	}
 
-	if gated {
-		eng.BeforeActivate = func(dev string) error {
-			return engine.CheckTarget(dev, func(root string) error {
-				return requestApproval(ctx, root, os.Stdin, os.Stdout)
-			})
-		}
-	}
+	eng.BeforeActivate = beforeActivate(ctx, gated)
 	var reader io.Reader
 	if strings.HasPrefix(src, "http://") || strings.HasPrefix(src, "https://") {
 		emitProgress("download", -1)
@@ -598,9 +605,20 @@ func requestApproval(ctx context.Context, root string, in io.Reader, out io.Writ
 	if err := json.NewEncoder(out).Encode(map[string]string{"driver_gate": root}); err != nil {
 		return err
 	}
-	var reply [1]byte
-	if _, err := io.ReadFull(in, reply[:]); err != nil || reply[0] != 'Y' {
-		return errors.New("driver check did not approve activation")
+	approved := make(chan bool, 1)
+	go func() {
+		var reply [1]byte
+		_, err := io.ReadFull(in, reply[:])
+		approved <- err == nil && reply[0] == 'Y'
+	}()
+	// Cancellation must end the wait so the caller can unmount the slot.
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case ok := <-approved:
+		if !ok {
+			return errors.New("driver check did not approve activation")
+		}
 	}
 	return ctx.Err()
 }

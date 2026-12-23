@@ -22,7 +22,7 @@ this engine supports `install --driver-gate`. An absent object, absent key
 or false value means unsupported. Ignore unknown fields. A readiness failure
 does not change the engine's capabilities.
 
-With `--driver-gate`, install writes a JSON line such as `{"driver_gate":"/tmp/wendyos-target-123"}` after verifying the payload. The caller can inspect that read-only mount until it replies. A single ASCII `Y` on stdin approves activation. EOF or any other byte aborts before pending state or boot changes.
+With `--driver-gate`, install writes a JSON line such as `{"driver_gate":"/tmp/wendyos-target-123"}` after verifying the payload. The caller can inspect that read-only mount until it replies. A single ASCII `Y` on stdin approves activation. EOF, any other byte or SIGTERM aborts before pending state or boot changes and unmounts the slot. The next install releases slot mounts left by a killed run, and refuses if one cannot be unmounted. Callers must not run two installs at once.
 
 ## Exit codes
 
