@@ -149,6 +149,16 @@ func (e *Engine) Install(src io.Reader) (*InstallResult, error) {
 	if err != nil {
 		return nil, reject("%v", err)
 	}
+	// From here the old system on the slot is gone. Record that first, so a
+	// refusal, a kill or a power cut cannot leave the slot looking usable.
+	if err := e.saveUnapproved(&Unapproved{
+		Slot:            int(target),
+		ArtifactName:    m.ArtifactName,
+		ArtifactVersion: m.ArtifactVersion,
+		Created:         time.Now().UTC(),
+	}); err != nil {
+		return nil, err
+	}
 	e.progress("write", 0)
 	writeStart := time.Now()
 	var lastPct = -2
@@ -199,6 +209,9 @@ func (e *Engine) Install(src io.Reader) (*InstallResult, error) {
 		Created:          time.Now().UTC(),
 	}
 	if err := e.SaveState(st); err != nil {
+		return nil, err
+	}
+	if err := e.clearUnapproved(); err != nil {
 		return nil, err
 	}
 
@@ -252,6 +265,7 @@ type StatusInfo struct {
 	Slots       []SlotState       `json:"slots,omitempty"`
 	System      []connector.KV    `json:"system,omitempty"`
 	Pending     *State            `json:"pending,omitempty"`
+	Unapproved  *Unapproved       `json:"unapproved,omitempty"`
 	Diagnostics map[string]string `json:"diagnostics,omitempty"` // verbose raw dump only
 }
 
@@ -298,6 +312,11 @@ func (e *Engine) Status(verbose bool) (*StatusInfo, error) {
 		return nil, err
 	}
 
+	unapproved, err := e.loadUnapproved()
+	if err != nil {
+		slog.Warn("status: ignoring unapproved slot record", "err", err)
+	}
+
 	var slots []SlotState
 	for _, s := range []connector.Slot{connector.SlotA, connector.SlotB} {
 		ss := SlotState{Slot: s.String(), Booted: s == cur}
@@ -322,6 +341,7 @@ func (e *Engine) Status(verbose bool) (*StatusInfo, error) {
 		Slots:       slots,
 		System:      conn.SystemStatus(),
 		Pending:     st,
+		Unapproved:  unapproved,
 		// Kept in --json unconditionally for back-compat (the contract is
 		// additive-only): the new slots/system are added alongside it, not
 		// in place of it. `verbose` only enriches the map with the raw
@@ -331,9 +351,12 @@ func (e *Engine) Status(verbose bool) (*StatusInfo, error) {
 }
 
 // MarkGood is the manual escape hatch: reset slot health, clear any
-// pending state.
+// pending state and unapproved slot record.
 func (e *Engine) MarkGood() error {
 	if err := e.Conn.MarkGood(); err != nil {
+		return err
+	}
+	if err := e.clearUnapproved(); err != nil {
 		return err
 	}
 	return e.ClearState()
@@ -360,15 +383,17 @@ func (e *Engine) LoadState() (*State, error) {
 }
 
 // SaveState persists both the file and its directory entry before a boot change.
-func (e *Engine) SaveState(st *State) error {
+func (e *Engine) SaveState(st *State) error { return e.saveJSON(e.statePath(), st) }
+
+func (e *Engine) saveJSON(path string, v any) error {
 	if err := os.MkdirAll(e.StateDir, 0o755); err != nil {
 		return fmt.Errorf("state dir: %w", err)
 	}
-	data, err := json.MarshalIndent(st, "", "  ")
+	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := e.statePath() + ".tmp"
+	tmp := path + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
 	if err != nil {
 		return fmt.Errorf("write state: %w", err)
@@ -384,7 +409,7 @@ func (e *Engine) SaveState(st *State) error {
 	if err := f.Close(); err != nil {
 		return fmt.Errorf("close state: %w", err)
 	}
-	if err := os.Rename(tmp, e.statePath()); err != nil {
+	if err := os.Rename(tmp, path); err != nil {
 		return fmt.Errorf("commit state: %w", err)
 	}
 	if err := syncStateDir(e.StateDir); err != nil {
@@ -405,14 +430,38 @@ func syncStateDir(dir string) error {
 	return nil
 }
 
-func (e *Engine) ClearState() error {
-	if err := os.Remove(e.statePath()); os.IsNotExist(err) {
+func (e *Engine) ClearState() error { return e.removeState(e.statePath()) }
+
+func (e *Engine) removeState(path string) error {
+	if err := os.Remove(path); os.IsNotExist(err) {
 		return nil
 	} else if err != nil {
 		return fmt.Errorf("clear state: %w", err)
 	}
 	return syncStateDir(e.StateDir)
 }
+
+func (e *Engine) unapprovedPath() string { return filepath.Join(e.StateDir, "unapproved.json") }
+
+// loadUnapproved returns nil, nil when no slot holds an unapproved image.
+func (e *Engine) loadUnapproved() (*Unapproved, error) {
+	data, err := os.ReadFile(e.unapprovedPath())
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read unapproved slot record: %w", err)
+	}
+	var u Unapproved
+	if err := json.Unmarshal(data, &u); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", e.unapprovedPath(), err)
+	}
+	return &u, nil
+}
+
+func (e *Engine) saveUnapproved(u *Unapproved) error { return e.saveJSON(e.unapprovedPath(), u) }
+
+func (e *Engine) clearUnapproved() error { return e.removeState(e.unapprovedPath()) }
 
 // --- policy helpers ---
 

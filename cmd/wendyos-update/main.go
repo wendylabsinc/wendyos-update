@@ -478,6 +478,11 @@ func cmdStatus(asJSON, verbose bool) error {
 		fmt.Fprintf(w, "  %-12s %s\n", "target:", connector.Slot(p.TargetSlot).String())
 	}
 
+	if u := info.Unapproved; u != nil {
+		fmt.Fprintf(w, "\nUnapproved slot\n  slot %s holds %s: install refused or interrupted, switch is blocked\n",
+			connector.Slot(u.Slot), u.ArtifactName)
+	}
+
 	if verbose && len(info.Diagnostics) > 0 {
 		keys := make([]string, 0, len(info.Diagnostics))
 		for k := range info.Diagnostics {

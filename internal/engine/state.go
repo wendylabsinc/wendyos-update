@@ -34,6 +34,15 @@ type State struct {
 	Created          time.Time `json:"created"`
 }
 
+// Unapproved is unapproved.json: the slot an install overwrote without reaching
+// approval. `switch` refuses that slot; it does not block the next install.
+type Unapproved struct {
+	Slot            int       `json:"slot"`
+	ArtifactName    string    `json:"artifact_name"`
+	ArtifactVersion string    `json:"artifact_version"`
+	Created         time.Time `json:"created"`
+}
+
 // InstalledHistory is installed.json — committed artifacts, capped.
 type InstalledHistory struct {
 	History []InstalledEntry `json:"history"`

@@ -438,5 +438,8 @@ func TestDriverGateAbruptExit(t *testing.T) {
 		if err != nil || (st != nil) != approved || st != nil && st.Phase != PhaseWritten {
 			t.Fatalf("approved=%v pending=%+v err=%v", approved, st, err)
 		}
+		if u, err := e.loadUnapproved(); err != nil || (u == nil) != approved {
+			t.Fatalf("approved=%v unapproved=%+v err=%v", approved, u, err)
+		}
 	}
 }
