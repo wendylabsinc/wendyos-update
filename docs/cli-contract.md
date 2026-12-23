@@ -16,6 +16,12 @@ later the wendy-agent wrapper). Changes after v1 are additive only.
 | `mark-good` | Manual escape hatch: reset slot health vars, clear pending state | No |
 | `pack <flags>` | Host-side: build a `.wendy` artifact from a rootfs image (`--image --name --version --device... -o`); self-verifies by re-reading the output unless `--no-verify` | n/a |
 
+`check --json` includes a top-level `capabilities` object alongside `ok` and
+`checks` on both exit 0 and exit 5. A true `capabilities.driver_gate` means
+this engine supports `install --driver-gate`. An absent object, absent key
+or false value means unsupported. Ignore unknown fields. A readiness failure
+does not change the engine's capabilities.
+
 With `--driver-gate`, install writes a JSON line such as `{"driver_gate":"/tmp/wendyos-target-123"}` after verifying the payload. The caller can inspect that read-only mount until it replies. A single ASCII `Y` on stdin approves activation. EOF or any other byte aborts before pending state or boot changes.
 
 ## Exit codes
