@@ -107,11 +107,12 @@ func main() {
 	var err error
 	switch os.Args[1] {
 	case "install":
-		if len(os.Args) != 3 {
-			fmt.Fprintln(os.Stderr, "usage: wendyos-update install <url|path>")
+		gated := len(os.Args) == 4 && os.Args[3] == "--driver-gate"
+		if len(os.Args) != 3 && !gated {
+			fmt.Fprintln(os.Stderr, "usage: wendyos-update install <url|path> [--driver-gate]")
 			os.Exit(1)
 		}
-		err = cmdInstall(ctx, os.Args[2])
+		err = cmdInstall(ctx, os.Args[2], gated)
 	case "commit":
 		err = cmdCommit()
 	case "rollback":
@@ -165,7 +166,7 @@ func main() {
 func usage() {
 	fmt.Fprintln(os.Stderr, `wendyos-update `+version+`
 usage:
-  wendyos-update install <url|path>   install a .wendy artifact (no reboot)
+  wendyos-update install <url|path> [--driver-gate]   install a .wendy artifact (no reboot)
   wendyos-update commit               finalize after reboot (exit 2 = nothing to commit)
   wendyos-update rollback             swap back an uncommitted update
   wendyos-update status [--json] [--verbose]
@@ -287,12 +288,19 @@ func emitProgress(phase string, percent int) {
 	}
 }
 
-func cmdInstall(ctx context.Context, src string) error {
+func cmdInstall(ctx context.Context, src string, gated bool) error {
 	eng, err := newEngine()
 	if err != nil {
 		return err
 	}
 
+	if gated {
+		eng.BeforeActivate = func(dev string) error {
+			return engine.CheckTarget(dev, func(root string) error {
+				return requestApproval(ctx, root, os.Stdin, os.Stdout)
+			})
+		}
+	}
 	var reader io.Reader
 	if strings.HasPrefix(src, "http://") || strings.HasPrefix(src, "https://") {
 		emitProgress("download", -1)
@@ -574,4 +582,17 @@ func cmdVerifyBoot() error {
 		slog.Warn("verify-boot", "err", err)
 	}
 	return nil
+}
+
+// A closed pipe (including a parent crash) and every byte other than Y
+// refuse the transition. The parent only replies after the store is durable.
+func requestApproval(ctx context.Context, root string, in io.Reader, out io.Writer) error {
+	if err := json.NewEncoder(out).Encode(map[string]string{"driver_gate": root}); err != nil {
+		return err
+	}
+	var reply [1]byte
+	if _, err := io.ReadFull(in, reply[:]); err != nil || reply[0] != 'Y' {
+		return errors.New("driver check did not approve activation")
+	}
+	return ctx.Err()
 }

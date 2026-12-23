@@ -94,3 +94,18 @@ func kernelFromModules(dir string) string {
 	}
 	return best
 }
+
+// CheckTarget exposes the verified inactive filesystem to the parent agent
+// only for the duration of its readiness check.
+func CheckTarget(dev string, check func(string) error) error {
+	dir, err := os.MkdirTemp("", "wendyos-target-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(dir)
+	if err := unix.Mount(dev, dir, "ext4", unix.MS_RDONLY|unix.MS_NOEXEC|unix.MS_NODEV|unix.MS_NOSUID, ""); err != nil {
+		return err
+	}
+	defer unix.Unmount(dir, unix.MNT_DETACH)
+	return check(dir)
+}

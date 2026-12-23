@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -377,5 +378,25 @@ func TestVersionAtLeast(t *testing.T) {
 		if got := versionAtLeast(tc.have, tc.min); got != tc.want {
 			t.Fatalf("versionAtLeast(%q,%q)=%v want %v", tc.have, tc.min, got, tc.want)
 		}
+	}
+}
+
+func TestDriverGatePrecedesPendingAndSwap(t *testing.T) {
+	f := &fakeConn{cur: connector.SlotA}
+	e := testEngine(t, f)
+	art, image := buildArtifact(t, nil)
+	called := false
+	e.BeforeActivate = func(dev string) error {
+		called = true
+		if got, err := os.ReadFile(dev); err != nil || !bytes.Equal(got, image) {
+			t.Fatal("gate saw incomplete image")
+		}
+		return io.ErrUnexpectedEOF
+	}
+	if _, err := e.Install(bytes.NewReader(art)); err == nil || !called {
+		t.Fatal("did not refuse disconnected caller")
+	}
+	if st, err := e.LoadState(); st != nil || err != nil || len(f.prepared)+len(f.swapped) != 0 {
+		t.Fatal("changed boot state before approval")
 	}
 }

@@ -7,7 +7,7 @@ later the wendy-agent wrapper). Changes after v1 are additive only.
 
 | Verb | Does | Reboots? |
 |---|---|---|
-| `install <url\|path>` | Full install of a `.wendy` artifact up to "reboot required": validate → write inactive slot → set pending state → prepare target slot → flip (or stage capsule) | **No** — caller reboots |
+| `install <url\|path> [--driver-gate]` | Full install of a `.wendy` artifact up to "reboot required": validate → write inactive slot → set pending state → prepare target slot → flip (or stage capsule) | **No** — caller reboots |
 | `commit` | Verify the running slot is the expected one, run platform verification (capsule cascade if applicable), finalize, clear pending state | No |
 | `rollback` | Explicit flip-back of an uncommitted update | No |
 | `switch <other\|a\|b>` | Make the other slot active for the next boot **without** an update — a permanent re-point (not a trial). Refuses while an update is pending, or when already on the target slot. The target must hold a bootable system. | **No** — caller reboots |
@@ -15,6 +15,8 @@ later the wendy-agent wrapper). Changes after v1 are additive only.
 | `check [--json]` | Report whether this device could take an install right now: no update pending, plus the platform conditions that decide whether a slot switch can take effect (tegra: rootfs A/B redundancy armed, and ESP room to stage a capsule). Reads state and probes hardware, changes nothing, safe to run at any time. Takes **no artifact** — everything an artifact carries is already rejected by `install` after reading only the manifest, and the one thing that would help, the size of the capsule the incoming image ships, lives inside the payload rather than the manifest. Exit 5 when not ready. | No |
 | `mark-good` | Manual escape hatch: reset slot health vars, clear pending state | No |
 | `pack <flags>` | Host-side: build a `.wendy` artifact from a rootfs image (`--image --name --version --device... -o`); self-verifies by re-reading the output unless `--no-verify` | n/a |
+
+With `--driver-gate`, install writes a JSON line such as `{"driver_gate":"/tmp/wendyos-target-123"}` after verifying the payload. The caller can inspect that read-only mount until it replies. A single ASCII `Y` on stdin approves activation. EOF or any other byte aborts before pending state or boot changes.
 
 ## Exit codes
 

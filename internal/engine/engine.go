@@ -38,6 +38,8 @@ type Progress func(phase string, percent int)
 // Engine sequences updates over a connector. All paths are fields so
 // tests can fake the platform completely.
 type Engine struct {
+	// BeforeActivate runs after payload verification, before pending state or boot changes.
+	BeforeActivate func(device string) error
 	Conn           connector.Connector
 	StateDir       string // default: StateDir const
 	DeviceTypePath string // default: DefaultDeviceTypePath
@@ -176,6 +178,11 @@ func (e *Engine) Install(src io.Reader) (*InstallResult, error) {
 		return nil, reject("%v", err)
 	}
 
+	if e.BeforeActivate != nil {
+		if err := e.BeforeActivate(dev); err != nil {
+			return nil, fmt.Errorf("target readiness: %w", err)
+		}
+	}
 	st := &State{
 		Schema:           1,
 		Phase:            PhaseWritten,
