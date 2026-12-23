@@ -363,9 +363,6 @@ func hasFlag(args []string, name string) bool {
 	return false
 }
 
-// cmdCheck reports whether this device could take an install right now. It
-// reads state and probes hardware; it changes nothing, so it is safe to run at
-// any time, including while an update is pending.
 // Capabilities describe the running engine even when the device is not ready.
 type readinessReport struct {
 	OK           bool              `json:"ok"`
@@ -377,6 +374,9 @@ func checkReport(ok bool, checks []connector.Check) readinessReport {
 	return readinessReport{OK: ok, Checks: checks, Capabilities: map[string]bool{"driver_gate": true}}
 }
 
+// cmdCheck reports whether this device could take an install right now. It
+// reads state and probes hardware; it changes nothing, so it is safe to run at
+// any time, including while an update is pending.
 func cmdCheck(asJSON bool) error {
 	eng, err := newEngine()
 	if err != nil {
