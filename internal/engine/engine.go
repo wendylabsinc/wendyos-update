@@ -354,7 +354,7 @@ func (e *Engine) LoadState() (*State, error) {
 	return &st, nil
 }
 
-// SaveState persists atomically: write tmp, fsync, rename.
+// SaveState persists both the file and its directory entry before a boot change.
 func (e *Engine) SaveState(st *State) error {
 	if err := os.MkdirAll(e.StateDir, 0o755); err != nil {
 		return fmt.Errorf("state dir: %w", err)
@@ -382,14 +382,31 @@ func (e *Engine) SaveState(st *State) error {
 	if err := os.Rename(tmp, e.statePath()); err != nil {
 		return fmt.Errorf("commit state: %w", err)
 	}
+	if err := syncStateDir(e.StateDir); err != nil {
+		return err
+	}
+	return syncStateDir(filepath.Dir(e.StateDir))
+}
+
+func syncStateDir(dir string) error {
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := f.Sync(); err != nil {
+		return fmt.Errorf("sync state directory: %w", err)
+	}
 	return nil
 }
 
 func (e *Engine) ClearState() error {
-	if err := os.Remove(e.statePath()); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(e.statePath()); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
 		return fmt.Errorf("clear state: %w", err)
 	}
-	return nil
+	return syncStateDir(e.StateDir)
 }
 
 // --- policy helpers ---
