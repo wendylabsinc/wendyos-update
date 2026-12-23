@@ -20,6 +20,10 @@ import (
 // (wendyos-identity recipe; key=value lines, the BOARD key).
 const DefaultDeviceTypePath = "/etc/wendyos/device-type"
 
+// DefaultOSReleasePath is the running image's own os-release: /etc/os-release
+// links to it, but /etc is an overlay both slots share, so it can hold a copy.
+const DefaultOSReleasePath = "/usr/lib/os-release"
+
 // RejectError marks an artifact-rejection condition: CLI exit code 3
 // (docs/cli-contract.md). The slot was either untouched or only written
 // — never swapped.
@@ -43,6 +47,7 @@ type Engine struct {
 	Conn           connector.Connector
 	StateDir       string // default: StateDir const
 	DeviceTypePath string // default: DefaultDeviceTypePath
+	OSReleasePath  string // default: DefaultOSReleasePath
 	HooksDir       string // default: DefaultHooksDir; root for the per-phase hook dirs
 	HealthDir      string // legacy override for the health phase only (config health_dir)
 	ToolVersion    string
@@ -325,13 +330,15 @@ func (e *Engine) Status(verbose bool) (*StatusInfo, error) {
 		}
 		h := conn.SlotStatus(s)
 		ss.RootfsHealth, ss.Retries, ss.Note = h.RootfsHealth, h.Retries, h.Note
-		// Distro/kernel: live for the booted slot; a read-only mount of the
+		// os-release/kernel: live for the booted slot; a read-only mount of the
 		// inactive slot otherwise (best-effort — empty if not root/unreadable).
+		var rel osRelease
 		if s == cur {
-			ss.Distro, ss.Kernel = currentDistro(), currentKernel()
+			rel, ss.Kernel = readOSRelease(e.osReleasePath()), currentKernel()
 		} else {
-			ss.Distro, ss.Kernel = slotVersions(ss.Partition)
+			rel, ss.Kernel = slotVersions(ss.Partition)
 		}
+		ss.Distro, ss.BuildID = rel.version, rel.buildID
 		slots = append(slots, ss)
 	}
 
@@ -464,6 +471,13 @@ func (e *Engine) saveUnapproved(u *Unapproved) error { return e.saveJSON(e.unapp
 func (e *Engine) clearUnapproved() error { return e.removeState(e.unapprovedPath()) }
 
 // --- policy helpers ---
+
+func (e *Engine) osReleasePath() string {
+	if e.OSReleasePath == "" {
+		return DefaultOSReleasePath
+	}
+	return e.OSReleasePath
+}
 
 // deviceType parses the BOARD key from /etc/wendyos/device-type
 // (key=value lines, wendyos-identity recipe — verified format).

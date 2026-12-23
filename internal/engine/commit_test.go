@@ -49,7 +49,8 @@ func TestCommitHappyPath(t *testing.T) {
 	}
 	var hist InstalledHistory
 	json.Unmarshal(data, &hist)
-	if len(hist.History) != 1 || hist.History[0].ArtifactVersion != "1.2.3" || hist.History[0].Slot != 1 {
+	if len(hist.History) != 1 || hist.History[0].ArtifactVersion != "1.2.3" || hist.History[0].Slot != 1 ||
+		hist.History[0].BuildID != "nightly-20261022T070005" {
 		t.Fatalf("history: %+v", hist)
 	}
 }
