@@ -193,7 +193,8 @@ func (e *Engine) Rollback() (*RollbackResult, error) {
 // Refuses while an update is pending: a switch would clobber the trial
 // bookkeeping (commit or rollback that first). The target must hold a
 // bootable system — switching to an empty or broken slot has no automatic
-// recovery on boards without a trial countdown.
+// recovery on boards without a trial countdown. A slot whose install was refused
+// or interrupted is therefore refused too.
 func (e *Engine) Switch(target connector.Slot) error {
 	st, err := e.LoadState()
 	if err != nil {
@@ -208,6 +209,13 @@ func (e *Engine) Switch(target connector.Slot) error {
 	}
 	if target == cur {
 		return fmt.Errorf("already running slot %s", cur)
+	}
+	u, err := e.loadUnapproved()
+	if err != nil {
+		return fmt.Errorf("switch: %w; install an update, or run mark-good to override", err)
+	}
+	if u != nil && connector.Slot(u.Slot) == target {
+		return fmt.Errorf("slot %s holds %s, which was not approved (install refused or interrupted); install an update, or run mark-good to override", target, u.ArtifactName)
 	}
 	if err := e.Conn.PrepareTarget(target); err != nil {
 		return fmt.Errorf("switch: prepare slot %s: %w", target, err)

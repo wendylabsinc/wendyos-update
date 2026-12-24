@@ -7,8 +7,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/klauspost/compress/zstd"
@@ -390,6 +393,67 @@ func TestVersionAtLeast(t *testing.T) {
 	} {
 		if got := versionAtLeast(tc.have, tc.min); got != tc.want {
 			t.Fatalf("versionAtLeast(%q,%q)=%v want %v", tc.have, tc.min, got, tc.want)
+		}
+	}
+}
+
+func TestDriverGatePrecedesPendingAndSwap(t *testing.T) {
+	f := &fakeConn{cur: connector.SlotA}
+	e := testEngine(t, f)
+	art, image := buildArtifact(t, nil)
+	called := false
+	e.BeforeActivate = func(dev string) error {
+		called = true
+		if got, err := os.ReadFile(dev); err != nil || !bytes.Equal(got, image) {
+			t.Fatal("gate saw incomplete image")
+		}
+		return io.ErrUnexpectedEOF
+	}
+	if _, err := e.Install(bytes.NewReader(art)); err == nil || !called {
+		t.Fatal("did not refuse disconnected caller")
+	}
+	if st, err := e.LoadState(); st != nil || err != nil || len(f.prepared)+len(f.swapped) != 0 {
+		t.Fatal("changed boot state before approval")
+	}
+}
+
+// Terminate the installer without running defers at both sides of the
+// approval boundary. Only the approved side can have a pending deployment.
+func TestDriverGateAbruptExit(t *testing.T) {
+	if dir := os.Getenv("WENDY_TEST_GATE_EXIT"); dir != "" {
+		f := &fakeConn{cur: connector.SlotA}
+		e := testEngine(t, f)
+		e.StateDir = filepath.Join(dir, "state")
+		art, _ := buildArtifact(t, nil)
+		e.BeforeActivate = func(string) error {
+			if os.Getenv("WENDY_TEST_APPROVED") == "false" {
+				os.Exit(77)
+			}
+			return nil
+		}
+		e.Progress = func(phase string, _ int) {
+			if phase == "swap" {
+				os.Exit(77)
+			}
+		}
+		_, err := e.Install(bytes.NewReader(art))
+		t.Fatalf("unexpected return %v", err)
+	}
+	for _, approved := range []bool{false, true} {
+		dir := t.TempDir()
+		cmd := exec.Command(os.Args[0], "-test.run=^TestDriverGateAbruptExit$")
+		cmd.Env = append(os.Environ(), "WENDY_TEST_GATE_EXIT="+dir, "WENDY_TEST_APPROVED="+strconv.FormatBool(approved), "TMPDIR="+dir)
+		out, err := cmd.CombinedOutput()
+		if err == nil || cmd.ProcessState.ExitCode() != 77 {
+			t.Fatalf("child: %v %s", err, out)
+		}
+		e := &Engine{StateDir: filepath.Join(dir, "state")}
+		st, err := e.LoadState()
+		if err != nil || (st != nil) != approved || st != nil && st.Phase != PhaseWritten {
+			t.Fatalf("approved=%v pending=%+v err=%v", approved, st, err)
+		}
+		if u, err := e.loadUnapproved(); err != nil || (u == nil) != approved {
+			t.Fatalf("approved=%v unapproved=%+v err=%v", approved, u, err)
 		}
 	}
 }

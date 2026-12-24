@@ -7,6 +7,7 @@ atomic file replaces (write tmp + rename). No database.
 ```
 /data/wendyos-update/
 ├── state.json        # pending-update record (absent = no update in flight)
+├── unapproved.json   # slot overwritten by an install that was not approved
 ├── installed.json    # committed artifact history (small, capped at 10)
 ├── boot_attempted    # double-boot detector (slot number of last attempt)
 └── bl-version-before # transient, capsule updates only
@@ -37,6 +38,16 @@ Ordering rules (power-cut safety):
 4. The verify unit sets phase=failed when the platform flagged the boot;
    a `state.json` with phase=swapped on the OLD slot after reboot means
    UEFI fell back — also failed.
+
+## unapproved.json
+
+```json
+{"slot": 1, "artifact_name": "...", "artifact_version": "...", "created": "<ts>"}
+```
+
+Written **before** the first byte of the slot and removed **after**
+`state.json` (phase=written) is persisted, so a crash always leaves at least one
+of them. It blocks `switch` to that slot, not the next `install`.
 
 ## installed.json
 

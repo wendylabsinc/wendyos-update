@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -64,5 +65,22 @@ func TestNotReadyErrorExitCode(t *testing.T) {
 	}
 	if got := exitCode(errors.New("something else")); got != exitError {
 		t.Errorf("exitCode(generic) = %d, want %d", got, exitError)
+	}
+}
+
+func TestCheckCapabilitiesIndependentOfReadiness(t *testing.T) {
+	for _, ready := range []bool{true, false} {
+		raw, err := json.Marshal(checkReport(ready, []connector.Check{{Name: "no update pending", OK: ready}}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			OK           *bool             `json:"ok"`
+			Checks       []connector.Check `json:"checks"`
+			Capabilities map[string]bool   `json:"capabilities"`
+		}
+		if err := json.Unmarshal(raw, &got); err != nil || got.OK == nil || *got.OK != ready || len(got.Checks) != 1 || got.Checks[0].OK != ready || !got.Capabilities["driver_gate"] {
+			t.Fatalf("unexpected check response %s: %v", raw, err)
+		}
 	}
 }

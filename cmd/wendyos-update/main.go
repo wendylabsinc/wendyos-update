@@ -107,11 +107,12 @@ func main() {
 	var err error
 	switch os.Args[1] {
 	case "install":
-		if len(os.Args) != 3 {
-			fmt.Fprintln(os.Stderr, "usage: wendyos-update install <url|path>")
+		gated := len(os.Args) == 4 && os.Args[3] == "--driver-gate"
+		if len(os.Args) != 3 && !gated {
+			fmt.Fprintln(os.Stderr, "usage: wendyos-update install <url|path> [--driver-gate]")
 			os.Exit(1)
 		}
-		err = cmdInstall(ctx, os.Args[2])
+		err = cmdInstall(ctx, os.Args[2], gated)
 	case "commit":
 		err = cmdCommit()
 	case "rollback":
@@ -165,7 +166,7 @@ func main() {
 func usage() {
 	fmt.Fprintln(os.Stderr, `wendyos-update `+version+`
 usage:
-  wendyos-update install <url|path>   install a .wendy artifact (no reboot)
+  wendyos-update install <url|path> [--driver-gate]   install a .wendy artifact (no reboot)
   wendyos-update commit               finalize after reboot (exit 2 = nothing to commit)
   wendyos-update rollback             swap back an uncommitted update
   wendyos-update status [--json] [--verbose]
@@ -287,12 +288,26 @@ func emitProgress(phase string, percent int) {
 	}
 }
 
-func cmdInstall(ctx context.Context, src string) error {
+// beforeActivate returns the last check before an install touches the boot
+// selection. Both forms refuse once ctx is cancelled.
+func beforeActivate(ctx context.Context, gated bool) func(string) error {
+	if !gated {
+		return func(string) error { return ctx.Err() }
+	}
+	return func(dev string) error {
+		return engine.CheckTarget(dev, func(root string) error {
+			return requestApproval(ctx, root, os.Stdin, os.Stdout)
+		})
+	}
+}
+
+func cmdInstall(ctx context.Context, src string, gated bool) error {
 	eng, err := newEngine()
 	if err != nil {
 		return err
 	}
 
+	eng.BeforeActivate = beforeActivate(ctx, gated)
 	var reader io.Reader
 	if strings.HasPrefix(src, "http://") || strings.HasPrefix(src, "https://") {
 		emitProgress("download", -1)
@@ -355,6 +370,17 @@ func hasFlag(args []string, name string) bool {
 	return false
 }
 
+// Capabilities describe the running engine even when the device is not ready.
+type readinessReport struct {
+	OK           bool              `json:"ok"`
+	Checks       []connector.Check `json:"checks"`
+	Capabilities map[string]bool   `json:"capabilities"`
+}
+
+func checkReport(ok bool, checks []connector.Check) readinessReport {
+	return readinessReport{OK: ok, Checks: checks, Capabilities: map[string]bool{"driver_gate": true}}
+}
+
 // cmdCheck reports whether this device could take an install right now. It
 // reads state and probes hardware; it changes nothing, so it is safe to run at
 // any time, including while an update is pending.
@@ -373,10 +399,7 @@ func cmdCheck(asJSON bool) error {
 	}
 
 	if asJSON {
-		out, _ := json.MarshalIndent(struct {
-			OK     bool              `json:"ok"`
-			Checks []connector.Check `json:"checks"`
-		}{OK: len(failed) == 0, Checks: checks}, "", "  ")
+		out, _ := json.MarshalIndent(checkReport(len(failed) == 0, checks), "", "  ")
 		fmt.Println(string(out))
 	} else {
 		w := os.Stderr
@@ -456,6 +479,11 @@ func cmdStatus(asJSON, verbose bool) error {
 		fmt.Fprintf(w, "  %-12s %s\n", "version:", p.ArtifactVersion)
 		fmt.Fprintf(w, "  %-12s %s\n", "phase:", p.Phase)
 		fmt.Fprintf(w, "  %-12s %s\n", "target:", connector.Slot(p.TargetSlot).String())
+	}
+
+	if u := info.Unapproved; u != nil {
+		fmt.Fprintf(w, "\nUnapproved slot\n  slot %s holds %s: install refused or interrupted, switch is blocked\n",
+			connector.Slot(u.Slot), u.ArtifactName)
 	}
 
 	if verbose && len(info.Diagnostics) > 0 {
@@ -577,4 +605,28 @@ func cmdVerifyBoot() error {
 		slog.Warn("verify-boot", "err", err)
 	}
 	return nil
+}
+
+// A closed pipe (including a parent crash) and every byte other than Y
+// refuse the transition. The parent only replies after the store is durable.
+func requestApproval(ctx context.Context, root string, in io.Reader, out io.Writer) error {
+	if err := json.NewEncoder(out).Encode(map[string]string{"driver_gate": root}); err != nil {
+		return err
+	}
+	approved := make(chan bool, 1)
+	go func() {
+		var reply [1]byte
+		_, err := io.ReadFull(in, reply[:])
+		approved <- err == nil && reply[0] == 'Y'
+	}()
+	// Cancellation must end the wait so the caller can unmount the slot.
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case ok := <-approved:
+		if !ok {
+			return errors.New("driver check did not approve activation")
+		}
+	}
+	return ctx.Err()
 }
